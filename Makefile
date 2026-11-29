@@ -3,7 +3,7 @@ CXXFLAGS ?= -std=c++17 -Wall -Wextra -Werror -Iinclude -Itests
 SAN ?= -fsanitize=address,undefined -fno-omit-frame-pointer -g
 OPT_LEVELS ?= -O0 -O2 -O3
 ROUNDS ?=
-SUITES ?= tests/test_ctsafe.cpp tests/test_less_than.cpp
+SUITES ?= tests/test_ctsafe.cpp tests/test_less_than.cpp tests/test_edges.cpp
 
 .PHONY: test matrix disasm timing demo check clean
 
