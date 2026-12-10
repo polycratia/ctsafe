@@ -16,13 +16,15 @@
 // Neither needs a clever fix. They need a fix that the compiler is not
 // permitted to undo, which is what this header is.
 //
-// Header-only, C++17, no allocation, no exceptions.
+// Header-only, C++17, no exceptions; nothing here allocates except
+// secret_buffer, which owns the bytes it erases.
 #ifndef CTSAFE_CTSAFE_HPP
 #define CTSAFE_CTSAFE_HPP
 
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <new>
 #include <type_traits>
 #include <utility>
 
@@ -474,6 +476,88 @@ public:
     /// line or a debug print by being written out.
     template <typename Stream>
     friend Stream& operator<<(Stream&, const secret_span&) = delete;
+
+private:
+    std::uint8_t* data_ = nullptr;
+    std::size_t size_ = 0;
+};
+
+/// Bytes that are a secret and are this object's own: allocated zeroed, erased
+/// before the memory goes back to the allocator.
+///
+/// secret_span borrows bytes someone else declared; this owns them, which is
+/// the case a std::vector of key material gets wrong twice. A vector hands its
+/// block back on destruction exactly as the secret left it, and a vector that
+/// grows copies the secret into a new block and frees the old one unerased. So
+/// this allocates once, at a fixed size, and does not grow: there is no moment
+/// where a copy of the secret sits in a block nobody names any more.
+///
+/// Move-only, because a copy of a secret is a second secret to erase, and no
+/// accessor hands the allocation out: the erase can be taken over by another
+/// buffer, not released to a caller.
+///
+/// Nothing in this header throws, so an allocation that fails leaves the buffer
+/// empty rather than raising, and empty() is how a caller finds out.
+class secret_buffer {
+public:
+    secret_buffer() noexcept = default;
+
+    explicit secret_buffer(std::size_t size) noexcept {
+        if (size == 0) return;
+        std::uint8_t* bytes = new (std::nothrow) std::uint8_t[size]();
+        if (bytes == nullptr) return;
+        data_ = bytes;
+        size_ = size;
+    }
+
+    secret_buffer(const secret_buffer&) = delete;
+    secret_buffer& operator=(const secret_buffer&) = delete;
+
+    secret_buffer(secret_buffer&& other) noexcept : data_(other.data_), size_(other.size_) {
+        other.data_ = nullptr;
+        other.size_ = 0;
+    }
+
+    secret_buffer& operator=(secret_buffer&& other) noexcept {
+        if (this != &other) {
+            reset();
+            data_ = other.data_;
+            size_ = other.size_;
+            other.data_ = nullptr;
+            other.size_ = 0;
+        }
+        return *this;
+    }
+
+    ~secret_buffer() { reset(); }
+
+    [[nodiscard]] std::uint8_t* data() noexcept { return data_; }
+    [[nodiscard]] const std::uint8_t* data() const noexcept { return data_; }
+    [[nodiscard]] std::size_t size() const noexcept { return size_; }
+    [[nodiscard]] bool empty() const noexcept { return size_ == 0; }
+
+    /// Clear the bytes and keep the allocation, for a buffer about to hold a
+    /// different secret: reusing the block is how the old one avoids being
+    /// copied into a second.
+    void erase_now() noexcept { erase(data_, size_); }
+
+    /// Clear the bytes and give the memory back. The destructor is this call,
+    /// so both ways out of a buffer pass through the same erase.
+    void reset() noexcept {
+        erase(data_, size_);
+        delete[] data_;
+        data_ = nullptr;
+        size_ = 0;
+    }
+
+    /// Deleted for the reason they are on secret_span: `==` is memcmp
+    /// underneath, and the buffer converts to byte_view so ctsafe::equals can
+    /// read every byte instead.
+    friend bool operator==(const secret_buffer&, const secret_buffer&) = delete;
+    friend bool operator!=(const secret_buffer&, const secret_buffer&) = delete;
+
+    template <typename Stream>
+    friend Stream& operator<<(Stream&, const secret_buffer&) = delete;
 
 private:
     std::uint8_t* data_ = nullptr;
