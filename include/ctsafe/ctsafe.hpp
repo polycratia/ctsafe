@@ -391,10 +391,40 @@ inline void erase(void* data, std::size_t length) noexcept {
     detail::keep(data);
 }
 
+/// Erase every byte of a buffer the caller already holds — std::array,
+/// std::vector, std::string, std::span on C++20 — with the length read off the
+/// buffer rather than retyped at the call site, which is the mistake that
+/// leaves the tail of a key behind. The same reason byte_view exists for the
+/// comparison, on the side that writes.
+///
+/// Read-only shapes are not accepted: a secret has to be erasable in place, and
+/// a range whose data() hands back a const pointer is not one.
+template <typename Range, typename = std::enable_if_t<detail::is_mutable_byte_range<Range>::value>>
+inline void erase(Range& range) noexcept {
+    erase(range.data(), range.size());
+}
+
+/// The same for a C array, whose length its type already carries.
+template <typename T, std::size_t N,
+          typename = std::enable_if_t<sizeof(T) == 1 && !std::is_const<T>::value>>
+inline void erase(T (&array)[N]) noexcept {
+    erase(array, N);
+}
+
 /// Erase an object by type, so the size cannot be got wrong.
+///
+/// The bytes cleared are the object's own, which is the whole secret only for a
+/// type whose bytes are all there is to it. Clearing a std::vector would zero
+/// the pointer to the secret rather than the secret, and leave the allocation
+/// behind still holding it — so a type that keeps something elsewhere is
+/// refused here, and the range overload of erase() is what clears the bytes
+/// such a type owns.
 template <typename T>
 inline void erase_object(T& object) noexcept {
-    static_assert(!__is_polymorphic(T), "erasing a polymorphic object would destroy its vtable pointer");
+    static_assert(std::is_trivially_copyable<T>::value,
+                  "erase_object clears the object's own bytes; a type with a vtable, a handle or "
+                  "an owning pointer would be left corrupt rather than cleared - erase the bytes "
+                  "it owns instead");
     erase(&object, sizeof(T));
 }
 
