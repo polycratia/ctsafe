@@ -1,4 +1,5 @@
-// Which shapes erase accepts, and which it refuses.
+// Which shapes erase accepts, which it refuses, and the same question for the
+// reading side.
 //
 // Its own translation unit because what is established here is the surface
 // rather than the arithmetic: that the length is read off the buffer when there
@@ -83,6 +84,50 @@ void erase_refuses_what_it_cannot_write() {
     CHECK((!erasable<std::array<std::uint16_t, 4>>::value));
 }
 
+// The check that a secret was cleared has the same problem erase has: a count
+// retyped at the call site covers the head of the buffer and says nothing about
+// its tail. The span overload reads the length off the data instead, and reading
+// borrows nothing, so a const buffer is a span of one as well.
+void is_zero_over_a_span_takes_the_length_from_the_buffer() {
+    std::array<std::uint8_t, 16> key{};
+    CHECK(ctsafe::is_zero(key));
+    key[15] = 0x01;  // the byte a retyped length is most likely to miss
+    CHECK(!ctsafe::is_zero(key));
+    ctsafe::erase(key);
+    CHECK(ctsafe::is_zero(key));
+
+    std::vector<std::uint8_t> derived(32, 0x5A);
+    CHECK(!ctsafe::is_zero(derived));
+    ctsafe::erase(derived);
+    CHECK(ctsafe::is_zero(derived));
+
+    const std::uint8_t raw[4] = {0x00, 0x00, 0x00, 0x00};
+    CHECK(ctsafe::is_zero(raw));
+    const std::array<std::uint8_t, 8> cleared{};
+    CHECK(ctsafe::is_zero(cleared));
+
+    // A span of no bytes holds no byte that is not zero.
+    std::vector<std::uint8_t> nothing;
+    CHECK(ctsafe::is_zero(nothing));
+    CHECK(ctsafe::is_zero(ctsafe::byte_view()));
+
+    // And the guards answer through the same conversion as the comparison.
+    ctsafe::secret_buffer owned(8);
+    CHECK(ctsafe::is_zero(owned));
+    owned.data()[7] = 0x01;
+    CHECK(!ctsafe::is_zero(owned));
+    owned.erase_now();
+    CHECK(ctsafe::is_zero(owned));
+
+    std::array<std::uint8_t, 8> borrowed{};
+    borrowed.fill(0x11);
+    {
+        ctsafe::secret_span secret(borrowed);
+        CHECK(!ctsafe::is_zero(secret));
+    }
+    CHECK(ctsafe::is_zero(borrowed));
+}
+
 // erase_object takes the size from the type, which is the right size only for a
 // type whose bytes are all there is to it. A std::vector of key material would
 // have its pointer zeroed and its secret left in the allocation, so types that
@@ -115,6 +160,7 @@ int main() {
     erase_over_a_range_takes_the_length_from_the_buffer();
     erase_over_a_range_reaches_an_owning_buffer();
     erase_refuses_what_it_cannot_write();
+    is_zero_over_a_span_takes_the_length_from_the_buffer();
     erase_object_takes_the_size_from_the_type();
     return harness::report("ctsafe erase surface");
 }

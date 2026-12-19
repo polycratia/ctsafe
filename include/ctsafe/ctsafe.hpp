@@ -330,6 +330,15 @@ private:
     return any == 0;
 }
 
+/// The same answer over a span, which carries its own length — the reason
+/// byte_view exists, applied to the one reading routine that still made the
+/// caller retype the count, so a check that a key was cleared cannot end up
+/// covering only its head. A span of no bytes is zero: there is no byte in it
+/// that is not.
+[[nodiscard]] inline bool is_zero(byte_view bytes) noexcept {
+    return is_zero(bytes.data(), bytes.size());
+}
+
 /// Which routine erase() ends up calling in this build.
 enum class erase_backend {
     secure_zero_memory,  ///< Windows, via SecureZeroMemory.
