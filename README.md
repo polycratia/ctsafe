@@ -66,6 +66,8 @@ ctsafe::swap_if(below, a, b, 32);
 // from somewhere else entirely.
 ctsafe::copy_if(ctsafe::mask_from_bool(allowed), session_key, derived_key, 32);
 
+ctsafe::erase(key);                // a vector, string, std::array or C array
+ctsafe::is_zero(key);              // the same length, read off the same buffer
 ctsafe::erase_object(session);     // size taken from the type, not retyped
 ctsafe::erase_backend_name();      // which routine that erase actually called
 ```
@@ -86,7 +88,18 @@ compile:
 }   // key is zero here
 ```
 
-Header-only, C++17, no allocation, no exceptions.
+When there is no buffer to guard yet, `secret_buffer` allocates one and owns it:
+
+```cpp
+{
+    ctsafe::secret_buffer secret(32);     // allocated zeroed, at a fixed size
+    if (secret.empty()) { /* the allocation failed; nothing here throws */ }
+
+    derive(secret.data(), secret.size());
+}   // erased, then freed
+```
+
+Header-only, C++17, no exceptions, and no allocation outside `secret_buffer`.
 
 ## What it actually guarantees
 
@@ -140,11 +153,26 @@ because an erasure that only survives at `-O0` is precisely the bug — and `mak
 test` runs it twice, once for the rows this platform selected and once with
 `CTSAFE_PORTABLE`, which forces the bottom row of every table.
 
+**The erase covers the secret or does not compile.** Over a range or a C array,
+`erase` reads the length off the buffer, and refuses one it cannot write or whose
+elements are wider than a byte. `erase_object` accepts only trivially copyable
+types: clearing a `std::vector` as an object would zero its pointer and leave the
+secret in the allocation, so that is a build error. A struct holding a raw
+pointer is still trivially copyable, and what it points at is not cleared.
+
 **The guard erases once, on the way out of the scope it was declared in.**
 `secret_span` holds a pointer and a length, not the buffer, and the erase
 belongs to exactly one span: moving it hands the duty over and leaves the source
 empty, so nothing is cleared twice and nothing is left behind. `erase_now()`
 clears early; `release()` hands the duty back to the caller.
+
+**The owning buffer erases before it frees.** `secret_buffer` allocates once and
+never grows, so no reallocation leaves a copy of the secret in a freed block.
+It is move-only, and destruction, `reset()` and being assigned over all pass
+through the same erase before the memory goes back to the allocator.
+`erase_now()` clears the bytes and keeps the allocation for the next secret.
+There is no `release()`: the allocation can move to another `secret_buffer`, not
+out to a caller. `==` and `<<` are deleted here too.
 
 On Windows the header includes `<windows.h>` to reach `SecureZeroMemory`; define
 `CTSAFE_NO_WINDOWS_H` to keep it out of the translation unit and take the
@@ -331,8 +359,8 @@ makes that answer right.
 **Erasing a buffer does not erase its copies.** No routine in the table above
 reaches a register spill, a block that `realloc` moved, or a page the kernel has
 already written to swap. Erase clears the bytes you name, at the moment you name
-them; keeping the secret from being duplicated in the first place is the
-caller's problem.
+them — for a vector that is `size()` bytes, not `capacity()`. Keeping the secret
+from being duplicated in the first place is the caller's problem.
 
 **`secret_span` narrows the mistake rather than closing it.** Deleting `==` and
 `<<` stops the two spellings that actually appear in code; `memcmp(secret.data(),
@@ -342,6 +370,13 @@ a guard, not a container: the buffer belongs to whoever declared it, the erase
 happens when the guard dies rather than when the buffer does, and the
 constructors are explicit so a buffer passed to a function cannot be wrapped
 into a temporary that erases it at the end of the statement.
+
+**`secret_buffer` reports a failed allocation only if you ask.** It is left
+empty, and `empty()` is how a caller finds out. Skipping that check matters: two
+empty buffers compare equal, because there is no byte in which they differ. The
+memory is also ordinary heap memory — not locked against swap, not excluded from
+a core dump, not fenced by guard pages — and the erase runs in the destructor,
+so a process that is killed or calls `abort` never reaches it.
 
 **The last row of the table is weaker than the others.** With no platform
 routine and no barrier — a compiler that is neither GCC, Clang nor MSVC, or any
@@ -359,8 +394,7 @@ Small on purpose, and unlikely to grow much.
 
 | | |
 |---|---|
-| Implemented | byte masks (`eq`, `select`, `mask_from_bool`), branch-free `select` and `copy_if` over buffers, a branch-free `swap_if` that exchanges two buffers on a mask and rewrites both unchanged without it, constant-time `equals` over spans or a pointer and a length, mask-valued answers (`equals_mask`, and `less_than` over equal-width big-endian magnitudes) with `equals` rebuilt on top, `is_zero`, non-removable `erase` and `erase_object` over the platform's own secure-zero routine, a `secret_span` guard that erases on scope exit and refuses comparison and streaming, a `CTSAFE_PORTABLE` build that forces every fallback row, a dudect-style timing harness with a known-leak control, a disassembly check that the erase is still in the instruction stream at `-O2` and `-O3` |
-| Not yet | an owning buffer that allocates and erases |
+| Implemented | byte masks (`eq`, `select`, `mask_from_bool`), branch-free `select` and `copy_if` over buffers, a branch-free `swap_if` that exchanges two buffers on a mask and rewrites both unchanged without it, constant-time `equals` over spans or a pointer and a length, mask-valued answers (`equals_mask`, and `less_than` over equal-width big-endian magnitudes) with `equals` rebuilt on top, `is_zero` over a span or a pointer and a length, non-removable `erase` over whole ranges or a pointer and a length and `erase_object` for trivially copyable types, both over the platform's own secure-zero routine, a `secret_span` guard that erases on scope exit and refuses comparison and streaming, a move-only `secret_buffer` that allocates its bytes zeroed and erases them before freeing, a `CTSAFE_PORTABLE` build that forces every fallback row, a dudect-style timing harness with a known-leak control, a disassembly check that the erase is still in the instruction stream at `-O2` and `-O3` |
 
 ## Development
 
