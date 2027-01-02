@@ -1,5 +1,5 @@
 // The timing half of the suite: a dudect-style comparison of the distributions
-// for equal and unequal inputs, and a control that has to come out significant
+// for equal and unequal inputs, and controls that have to come out significant
 // so that a clean run means the harness was looking at something.
 //
 //   make timing
@@ -167,9 +167,9 @@ timing::result swap_if_mask_set_vs_clear(const timing::config& cfg) {
     return timing::measure("swap_if: the mask set vs clear", cfg, prepare, run);
 }
 
-// The control. A harness that finds nothing is either measuring a constant-time
-// routine or measuring nothing at all, and from outside the two look identical;
-// a leak of known size tells them apart.
+// The control for the comparisons. A harness that finds nothing is either
+// measuring a constant-time routine or measuring nothing at all, and from
+// outside the two look identical; a leak of known size tells them apart.
 timing::result control_memcmp(const timing::config& cfg) {
     std::mt19937_64 setup(cfg.seed);
     buffers data(setup, buffer_bytes);
@@ -180,6 +180,28 @@ timing::result control_memcmp(const timing::config& cfg) {
         sink = static_cast<std::uint8_t>(sink | (same ? 1u : 0u));
     };
     return timing::measure("memcmp: equal vs a difference in the first byte", cfg, prepare, run);
+}
+
+// The control for the masked copy: the branch copy_if exists to avoid, written
+// on purpose over the same buffers and the same two classes. Seeing memcmp
+// return early says nothing about whether a skipped copy would be seen. The
+// barrier is the one copy_if ends in, so the stores cannot be optimized away
+// and take the leak with them.
+timing::result control_branchy_copy(const timing::config& cfg) {
+    std::mt19937_64 setup(cfg.seed);
+    std::vector<std::uint8_t> source(buffer_bytes);
+    std::vector<std::uint8_t> destination(buffer_bytes);
+    fill_random(setup, source);
+    fill_random(setup, destination);
+    ctsafe::mask copy = 0;
+
+    auto prepare = [&copy](std::mt19937_64&, int cls) { copy = ctsafe::mask_from_bool(cls == 1); };
+    auto run = [&copy, &source, &destination] {
+        if (copy) std::memcpy(destination.data(), source.data(), destination.size());
+        ctsafe::detail::keep(destination.data());
+        sink = static_cast<std::uint8_t>(sink | destination[0]);
+    };
+    return timing::measure("if (mask) memcpy: the mask set vs clear", cfg, prepare, run);
 }
 
 struct test_case {
@@ -204,6 +226,7 @@ int main(int argc, char** argv) {
         {&copy_if_mask_set_vs_clear, timing::expectation::no_difference},
         {&swap_if_mask_set_vs_clear, timing::expectation::no_difference},
         {&control_memcmp, timing::expectation::difference},
+        {&control_branchy_copy, timing::expectation::difference},
     };
     const std::size_t count = sizeof cases / sizeof cases[0];
 

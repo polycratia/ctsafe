@@ -305,14 +305,19 @@ control - memcmp: equal vs a difference in the first byte
   max |t| = 148.02 across 101 crops, 20000 measurements, 1 rounds
   difference found, which is what this case is for
 
-ctsafe timing: 7 cases, 0 unexpected
+...
+
+ctsafe timing: 8 cases, 0 unexpected
 ```
 
-The last case is the reason the others are worth reading. A harness that finds
-nothing is either measuring a constant-time routine or measuring nothing at all,
-and from outside the two look identical, so the suite also measures `memcmp` —
-a leak of known size that has to come out significant. When it does not, the run
-says it was blind instead of saying it passed.
+The last two cases are the reason the others are worth reading. A harness that
+finds nothing is either measuring a constant-time routine or measuring nothing
+at all, and from outside the two look identical, so the suite also measures two
+known leaks that have to come out significant. `memcmp` is the control for the
+comparisons. `if (mask) memcpy(...)` is the control for the masked copy: the
+branch `copy_if` exists to avoid, timed over the same two classes, a mask set
+against a mask clear. When either one does not separate its classes, the run
+says it was blind and exits non-zero instead of saying it passed.
 
 The binary is built at `-O2` and without the sanitizers, because both `-O0` and
 the instrumentation would time something other than what ships. A case that
@@ -394,7 +399,7 @@ Small on purpose, and unlikely to grow much.
 
 | | |
 |---|---|
-| Implemented | byte masks (`eq`, `select`, `mask_from_bool`), branch-free `select` and `copy_if` over buffers, a branch-free `swap_if` that exchanges two buffers on a mask and rewrites both unchanged without it, constant-time `equals` over spans or a pointer and a length, mask-valued answers (`equals_mask`, and `less_than` over equal-width big-endian magnitudes) with `equals` rebuilt on top, `is_zero` over a span or a pointer and a length, non-removable `erase` over whole ranges or a pointer and a length and `erase_object` for trivially copyable types, both over the platform's own secure-zero routine, a `secret_span` guard that erases on scope exit and refuses comparison and streaming, a move-only `secret_buffer` that allocates its bytes zeroed and erases them before freeing, a `CTSAFE_PORTABLE` build that forces every fallback row, a dudect-style timing harness with a known-leak control, a disassembly check that the erase is still in the instruction stream at `-O2` and `-O3` |
+| Implemented | byte masks (`eq`, `select`, `mask_from_bool`), branch-free `select` and `copy_if` over buffers, a branch-free `swap_if` that exchanges two buffers on a mask and rewrites both unchanged without it, constant-time `equals` over spans or a pointer and a length, mask-valued answers (`equals_mask`, and `less_than` over equal-width big-endian magnitudes) with `equals` rebuilt on top, `is_zero` over a span or a pointer and a length, non-removable `erase` over whole ranges or a pointer and a length and `erase_object` for trivially copyable types, both over the platform's own secure-zero routine, a `secret_span` guard that erases on scope exit and refuses comparison and streaming, a move-only `secret_buffer` that allocates its bytes zeroed and erases them before freeing, a `CTSAFE_PORTABLE` build that forces every fallback row, a dudect-style timing harness with known-leak controls for the comparison and the masked copy, a disassembly check that the erase is still in the instruction stream at `-O2` and `-O3` |
 
 ## Development
 
